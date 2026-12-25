@@ -82,9 +82,10 @@ func ImagesToPDF(pages []raster.PageImage, opts jobs.Options) ([]byte, int, erro
 	imgIDs := make([]int, len(pages))
 	for i, pg := range pages {
 		cs := "/DeviceRGB"
-		if pg.Components == 1 {
+		switch pg.Components {
+		case 1:
 			cs = "/DeviceGray"
-		} else if pg.Components == 4 {
+		case 4:
 			cs = "/DeviceCMYK"
 		}
 		var stream []byte

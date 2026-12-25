@@ -196,10 +196,10 @@ func BuildPJLHeader(p config.PrinterConfig, jobName string, opts jobs.Options) [
 	b.WriteString("\x1b%-12345X@PJL JOB")
 	if jobName != "" {
 		safe := strings.ReplaceAll(jobName, "\"", "'")
-		b.WriteString(fmt.Sprintf(" NAME=\"%s\"", safe))
+		fmt.Fprintf(&b, " NAME=\"%s\"", safe)
 	}
 	b.WriteString("\r\n")
-	b.WriteString(fmt.Sprintf("@PJL SET COPIES = %d\r\n", opts.Copies))
+	fmt.Fprintf(&b, "@PJL SET COPIES = %d\r\n", opts.Copies)
 	switch opts.Sides {
 	case "two-sided-long-edge":
 		b.WriteString("@PJL SET DUPLEX = ON\r\n@PJL SET BINDING = LONGEDGE\r\n")
@@ -214,7 +214,7 @@ func BuildPJLHeader(p config.PrinterConfig, jobName string, opts jobs.Options) [
 		b.WriteString("@PJL SET RENDERMODE = COLOR\r\n")
 	}
 	if src := resolvePJLSource(p, opts.MediaSource); src != "" && src != "AUTO" {
-		b.WriteString(fmt.Sprintf("@PJL SET MEDIASOURCE = %s\r\n", src))
+		fmt.Fprintf(&b, "@PJL SET MEDIASOURCE = %s\r\n", src)
 	}
 	b.WriteString("@PJL ENTER LANGUAGE = PDF\r\n")
 	return []byte(b.String())
