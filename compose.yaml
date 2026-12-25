@@ -1,0 +1,29 @@
+services:
+  lexmark-airprint-bridge:
+    image: ghcr.io/maxw1337/lexmark-airprint-bridge:latest
+    container_name: lexmark-airprint-bridge
+    restart: unless-stopped
+    # Required for mDNS / Bonjour multicast (224.0.0.251:5353) discovery & AirPrint announcements
+    network_mode: host
+    environment:
+      DATA_DIR: /data
+      IPP_PORT: "8631"
+      HTTP_PORT: "8080"
+      LOG_LEVEL: info
+      LOG_FORMAT: json
+      DISCOVERY_ENABLED: "true"
+      DISCOVERY_INTERVAL: "5m"
+      # Optional SNMP subnet scan (e.g. "192.168.1.0/24")
+      # SNMP_SUBNET: "192.168.1.0/24"
+      # SNMP_COMMUNITY: "public"
+      # Optional Web UI protection:
+      # AUTH_USER: "admin"
+      # AUTH_PASSWORD: "change-me"
+      # AUTH_TOKEN: ""
+    volumes:
+      - ./data:/data
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL

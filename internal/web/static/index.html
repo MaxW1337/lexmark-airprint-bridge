@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Lexmark AirPrint Bridge</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="logo">LP</div>
+      <div>
+        <h1>Lexmark AirPrint Bridge</h1>
+        <p id="status-line" class="subtitle">Lade Status...</p>
+      </div>
+    </div>
+    <nav class="tabs">
+      <button class="tab active" data-tab="printers">Drucker</button>
+      <button class="tab" data-tab="testprint">Testdruck</button>
+      <button class="tab" data-tab="jobs">Job-Historie</button>
+      <button class="tab" data-tab="settings">Einstellungen</button>
+    </nav>
+  </header>
+
+  <main class="container">
+    <div id="toast" class="toast hidden"></div>
+
+    <section id="tab-printers" class="panel active">
+      <div class="panel-header">
+        <h2>Erkannte & konfigurierte Drucker</h2>
+        <div class="actions">
+          <button id="btn-scan" class="btn secondary">Jetzt scannen</button>
+          <button id="btn-toggle-add" class="btn primary">+ Drucker hinzufügen</button>
+        </div>
+      </div>
+
+      <form id="add-printer-form" class="card form-grid hidden">
+        <h3>Drucker manuell hinzufügen</h3>
+        <label>Name <input name="name" placeholder="Lexmark CX517de" required /></label>
+        <label>Host / IP <input name="host" placeholder="192.168.1.50" required /></label>
+        <label>Modell <input name="model" value="Lexmark CX517de" /></label>
+        <label>Standort <input name="location" placeholder="Büro" /></label>
+        <label>Backend
+          <select name="backend_mode">
+            <option value="ipp">IPP (Port 631)</option>
+            <option value="raw">RAW / PJL (Port 9100)</option>
+          </select>
+        </label>
+        <label class="checkbox"><input type="checkbox" name="fallback_to_raw" checked /> Auto-Fallback auf RAW 9100</label>
+        <label class="checkbox"><input type="checkbox" name="supports_color" checked /> Farbe</label>
+        <label class="checkbox"><input type="checkbox" name="supports_duplex" checked /> Duplex</label>
+        <div class="form-actions">
+          <button type="submit" class="btn primary">Speichern</button>
+          <button type="button" id="btn-cancel-add" class="btn secondary">Abbrechen</button>
+        </div>
+      </form>
+
+      <div id="printers-grid" class="grid"></div>
+    </section>
+
+    <section id="tab-testprint" class="panel">
+      <div class="panel-header">
+        <h2>Testdruck senden</h2>
+      </div>
+      <form id="testprint-form" class="card form-grid">
+        <label>Drucker
+          <select name="printer_id" id="tp-printer" required></select>
+        </label>
+        <label>Papierfach
+          <select name="media_source">
+            <option value="auto">Automatik</option>
+            <option value="tray-1">Fach 1</option>
+            <option value="tray-2">Fach 2</option>
+            <option value="manual">Manuell / Mehrzweck</option>
+            <option value="bypass">Bypass / Einzelblatt</option>
+          </select>
+        </label>
+        <label>Papierformat
+          <select name="media">
+            <option value="iso_a4_210x297mm">A4</option>
+            <option value="iso_a5_148x210mm">A5</option>
+            <option value="na_letter_8.5x11in">Letter</option>
+            <option value="na_legal_8.5x14in">Legal</option>
+          </select>
+        </label>
+        <label>Farbmodus
+          <select name="color_mode">
+            <option value="auto">Automatik</option>
+            <option value="color">Farbe</option>
+            <option value="monochrome">Graustufen</option>
+          </select>
+        </label>
+        <label>Duplex
+          <select name="sides">
+            <option value="one-sided">Einseitig</option>
+            <option value="two-sided-long-edge">Duplex (Lange Kante)</option>
+            <option value="two-sided-short-edge">Duplex (Kurze Kante)</option>
+          </select>
+        </label>
+        <label>Kopien
+          <input type="number" name="copies" value="1" min="1" max="99" />
+        </label>
+        <label>Seiten pro Blatt (N-Up)
+          <select name="number_up">
+            <option value="1">1</option>
+            <option value="2">2</option>
+            <option value="4">4</option>
+            <option value="6">6</option>
+            <option value="9">9</option>
+            <option value="16">16</option>
+          </select>
+        </label>
+        <div class="form-actions">
+          <button type="submit" class="btn primary">Testseite drucken</button>
+        </div>
+      </form>
+    </section>
+
+    <section id="tab-jobs" class="panel">
+      <div class="panel-header">
+        <h2>Job-Historie</h2>
+        <div class="actions">
+          <button id="btn-refresh-jobs" class="btn secondary">Aktualisieren</button>
+          <button id="btn-clear-jobs" class="btn danger">Historie leeren</button>
+        </div>
+      </div>
+      <div class="card table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>ID</th>
+              <th>Zeit</th>
+              <th>Drucker</th>
+              <th>Job</th>
+              <th>Format</th>
+              <th>Optionen</th>
+              <th>Backend</th>
+              <th>Dauer</th>
+              <th>Status</th>
+            </tr>
+          </thead>
+          <tbody id="jobs-body"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="tab-settings" class="panel">
+      <div class="panel-header">
+        <h2>Live-Konfiguration</h2>
+      </div>
+      <form id="settings-form" class="card form-grid">
+        <label class="checkbox"><input type="checkbox" name="advertise_airprint" /> AirPrint per mDNS ankündigen</label>
+        <label>Angekündigter Hostname <input name="advertise_host" placeholder="lexmark-airprint-bridge" /></label>
+        <label>Standard-Backend
+          <select name="default_backend_mode">
+            <option value="ipp">IPP (Port 631)</option>
+            <option value="raw">RAW / PJL (Port 9100)</option>
+          </select>
+        </label>
+        <label class="checkbox"><input type="checkbox" name="default_fallback_raw" /> Standardmäßig Fallback auf RAW 9100</label>
+        <label class="checkbox"><input type="checkbox" name="discovery_enabled" /> Auto-Discovery aktiv</label>
+        <label>Scan-Intervall <input name="discovery_interval" placeholder="5m" /></label>
+        <label class="checkbox"><input type="checkbox" name="mdns_enabled" /> mDNS-Scan aktiv</label>
+        <label class="checkbox"><input type="checkbox" name="snmp_enabled" /> SNMP-Scan aktiv</label>
+        <label>SNMP-Subnetz (optional) <input name="snmp_subnet" placeholder="192.168.1.0/24" /></label>
+        <label>SNMP-Community <input name="snmp_community" placeholder="public" /></label>
+        <label>Max. Job-Historie <input type="number" name="max_job_history" min="10" max="10000" /></label>
+        <label class="checkbox"><input type="checkbox" name="auth_enabled" /> Web-UI Authentifizierung aktiv</label>
+        <label>Benutzername <input name="auth_username" /></label>
+        <label>Passwort <input type="password" name="auth_password" /></label>
+        <label>API-Token <input type="password" name="auth_token" /></label>
+        <div class="form-actions">
+          <button type="submit" class="btn primary">Einstellungen speichern</button>
+        </div>
+      </form>
+    </section>
+  </main>
+
+  <script src="/app.js"></script>
+</body>
+</html>
