@@ -111,6 +111,13 @@
             <option value="16">16</option>
           </select>
         </label>
+        <label>Druckqualität
+          <select name="print_quality">
+            <option value="3">Entwurf (300 dpi)</option>
+            <option value="4" selected>Normal (600 dpi)</option>
+            <option value="5">Hoch / Foto (1200 dpi)</option>
+          </select>
+        </label>
         <div class="form-actions">
           <button type="submit" class="btn primary">Testseite drucken</button>
         </div>
@@ -138,6 +145,7 @@
               <th>Backend</th>
               <th>Dauer</th>
               <th>Status</th>
+              <th>Aktion</th>
             </tr>
           </thead>
           <tbody id="jobs-body"></tbody>
@@ -152,6 +160,10 @@
       <form id="settings-form" class="card form-grid">
         <label class="checkbox"><input type="checkbox" name="advertise_airprint" /> AirPrint per mDNS ankündigen</label>
         <label>Angekündigter Hostname <input name="advertise_host" placeholder="lexmark-airprint-bridge" /></label>
+        <label>AirPrint-Namenszusatz <input name="advertise_suffix" placeholder=" (AirPrint)" /></label>
+        <label>Worker-Threads (Queue) <input type="number" name="worker_concurrency" min="1" max="16" /></label>
+        <label>Max. Retries pro Job <input type="number" name="max_job_retries" min="0" max="10" /></label>
+        <label>Max. Upload (MB) <input type="number" name="max_upload_mb" min="1" max="1024" /></label>
         <label>Standard-Backend
           <select name="default_backend_mode">
             <option value="ipp">IPP (Port 631)</option>

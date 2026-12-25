@@ -212,6 +212,18 @@ func (m Message) GetInt(name string) (int32, bool) {
 	return 0, false
 }
 
+// GetBool returns the first boolean value of the named attribute across all groups.
+func (m Message) GetBool(name string) (bool, bool) {
+	for _, g := range m.Groups {
+		for _, a := range g.Attributes {
+			if a.Name == name && len(a.Values) > 0 && a.Values[0].Tag == TagBoolean {
+				return a.Values[0].Bool, true
+			}
+		}
+	}
+	return false, false
+}
+
 // Encode serializes an IPP message and its optional document payload.
 func (m Message) Encode() []byte {
 	var buf bytes.Buffer

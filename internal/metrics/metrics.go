@@ -13,12 +13,15 @@ type Registry struct {
 	JobsFailed        atomic.Int64
 	JobsCanceled      atomic.Int64
 	JobsFallbackRAW   atomic.Int64
+	JobsRetriesTotal  atomic.Int64
 	BytesReceived     atomic.Int64
 	BytesSent         atomic.Int64
 	JobDurationMsSum  atomic.Int64
 	DiscoveryRuns     atomic.Int64
 	DiscoveryErrors   atomic.Int64
 	PrintersGauge     atomic.Int64
+	QueueDepthGauge   atomic.Int64
+	SpoolBytesGauge   atomic.Int64
 	IPPRequestsTotal  atomic.Int64
 	ActiveIPPRequests atomic.Int64
 }
@@ -43,6 +46,9 @@ func (r *Registry) Handler() http.HandlerFunc {
 				"# HELP airprint_jobs_fallback_raw_total Total jobs that fell back from IPP to RAW 9100.\n"+
 				"# TYPE airprint_jobs_fallback_raw_total counter\n"+
 				"airprint_jobs_fallback_raw_total %d\n"+
+				"# HELP airprint_jobs_retries_total Total print job retry attempts.\n"+
+				"# TYPE airprint_jobs_retries_total counter\n"+
+				"airprint_jobs_retries_total %d\n"+
 				"# HELP airprint_bytes_received_total Total bytes received from AirPrint clients.\n"+
 				"# TYPE airprint_bytes_received_total counter\n"+
 				"airprint_bytes_received_total %d\n"+
@@ -61,6 +67,12 @@ func (r *Registry) Handler() http.HandlerFunc {
 				"# HELP airprint_printers_configured Number of currently configured/discovered printers.\n"+
 				"# TYPE airprint_printers_configured gauge\n"+
 				"airprint_printers_configured %d\n"+
+				"# HELP airprint_queue_depth Number of print jobs currently waiting in the persistent queue.\n"+
+				"# TYPE airprint_queue_depth gauge\n"+
+				"airprint_queue_depth %d\n"+
+				"# HELP airprint_spool_bytes Bytes currently stored in the persistent spool directory.\n"+
+				"# TYPE airprint_spool_bytes gauge\n"+
+				"airprint_spool_bytes %d\n"+
 				"# HELP airprint_ipp_requests_total Total IPP HTTP requests handled.\n"+
 				"# TYPE airprint_ipp_requests_total counter\n"+
 				"airprint_ipp_requests_total %d\n"+
@@ -72,12 +84,15 @@ func (r *Registry) Handler() http.HandlerFunc {
 			r.JobsFailed.Load(),
 			r.JobsCanceled.Load(),
 			r.JobsFallbackRAW.Load(),
+			r.JobsRetriesTotal.Load(),
 			r.BytesReceived.Load(),
 			r.BytesSent.Load(),
 			r.JobDurationMsSum.Load(),
 			r.DiscoveryRuns.Load(),
 			r.DiscoveryErrors.Load(),
 			r.PrintersGauge.Load(),
+			r.QueueDepthGauge.Load(),
+			r.SpoolBytesGauge.Load(),
 			r.IPPRequestsTotal.Load(),
 			r.ActiveIPPRequests.Load(),
 		)

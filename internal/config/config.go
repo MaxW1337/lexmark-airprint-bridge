@@ -83,6 +83,10 @@ type Config struct {
 	LogLevel            string          `json:"log_level"`
 	LogFormat           string          `json:"log_format"`
 	MaxJobHistory       int             `json:"max_job_history"`
+	WorkerConcurrency   int             `json:"worker_concurrency"`
+	MaxJobRetries       int             `json:"max_job_retries"`
+	MaxUploadMB         int             `json:"max_upload_mb"`
+	AdvertiseSuffix     string          `json:"advertise_suffix"`
 	DefaultBackendMode  BackendMode     `json:"default_backend_mode"`
 	DefaultFallbackRAW  bool            `json:"default_fallback_raw"`
 	Auth                AuthConfig      `json:"auth"`
@@ -127,6 +131,10 @@ func Default() Config {
 		LogLevel:            "info",
 		LogFormat:           "json",
 		MaxJobHistory:       500,
+		WorkerConcurrency:   2,
+		MaxJobRetries:       2,
+		MaxUploadMB:         128,
+		AdvertiseSuffix:     " (AirPrint)",
 		DefaultBackendMode:  BackendIPP,
 		DefaultFallbackRAW:  true,
 		AdvertiseAirPrint:   true,
@@ -167,6 +175,18 @@ func (c *Config) ApplyEnv() {
 	}
 	if v, ok := envInt("MAX_JOB_HISTORY"); ok && v > 0 {
 		c.MaxJobHistory = v
+	}
+	if v, ok := envInt("WORKER_CONCURRENCY"); ok && v > 0 {
+		c.WorkerConcurrency = v
+	}
+	if v, ok := envInt("MAX_JOB_RETRIES"); ok && v >= 0 {
+		c.MaxJobRetries = v
+	}
+	if v, ok := envInt("MAX_UPLOAD_MB"); ok && v > 0 {
+		c.MaxUploadMB = v
+	}
+	if v := os.Getenv("ADVERTISE_SUFFIX"); v != "" {
+		c.AdvertiseSuffix = v
 	}
 	if v := strings.ToLower(strings.TrimSpace(os.Getenv("BACKEND_MODE"))); v == string(BackendIPP) || v == string(BackendRAW) {
 		c.DefaultBackendMode = BackendMode(v)
@@ -231,6 +251,18 @@ func (c *Config) EnsureDefaults() {
 	}
 	if c.MaxJobHistory <= 0 {
 		c.MaxJobHistory = 500
+	}
+	if c.WorkerConcurrency <= 0 {
+		c.WorkerConcurrency = 2
+	}
+	if c.MaxJobRetries < 0 {
+		c.MaxJobRetries = 0
+	}
+	if c.MaxUploadMB <= 0 {
+		c.MaxUploadMB = 128
+	}
+	if c.AdvertiseSuffix == "" {
+		c.AdvertiseSuffix = " (AirPrint)"
 	}
 	if c.DefaultBackendMode == "" {
 		c.DefaultBackendMode = BackendIPP

@@ -35,7 +35,7 @@ function escapeHtml(s) {
 async function loadStatus() {
   const s = await api('/api/status');
   $('#status-line').textContent =
-    `v${s.build.version} • IPP :${s.ipp_port} • ${s.printers} Drucker • ${s.jobs_ok} OK / ${s.jobs_failed} Fehler`;
+    `v${s.build.version} • IPP :${s.ipp_port} • ${s.printers} Drucker • Queue: ${s.queue_depth || 0} (${s.workers || 2} Worker) • ${s.jobs_ok} OK / ${s.jobs_failed} Fehler`;
 }
 
 async function loadPrinters() {
@@ -109,26 +109,54 @@ async function loadJobs() {
   const list = await api('/api/jobs?limit=100');
   const tbody = $('#jobs-body');
   if (!list || list.length === 0) {
-    tbody.innerHTML = `<tr><td colspan="9" class="meta">Noch keine Druckjobs vorhanden.</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="10" class="meta">Noch keine Druckjobs vorhanden.</td></tr>`;
     return;
   }
+  const qualityLabel = (q) => q === 5 ? 'Hoch' : q === 3 ? 'Entwurf' : 'Normal';
   tbody.innerHTML = list.map((j) => {
     const o = j.options || {};
-    const opts = `${o.copies || 1}x • ${o.color_mode || 'auto'} • ${o.sides === 'one-sided' ? '1-seitig' : 'Duplex'} • ${o.media_source || 'auto'}${o.number_up > 1 ? ` • ${o.number_up}-up` : ''}`;
+    const opts = `${o.copies || 1}x • ${o.color_mode || 'auto'} • ${qualityLabel(o.print_quality)} • ${o.sides === 'one-sided' ? '1-seitig' : 'Duplex'} • ${o.media_source || 'auto'}${o.number_up > 1 ? ` • ${o.number_up}-up` : ''}`;
     const cls = j.status === 'completed' ? 'ok' : j.status === 'failed' ? 'err' : 'warn';
     const dt = new Date(j.created_at).toLocaleString('de-DE');
+    let actions = '';
+    if (j.status === 'failed' || j.status === 'canceled') {
+      actions = `<button class="btn secondary" style="padding:0.25rem 0.5rem;font-size:0.75rem" onclick="retryJob(${j.id})">Retry</button>`;
+    } else if (j.status === 'queued' || j.status === 'pending') {
+      actions = `<button class="btn danger" style="padding:0.25rem 0.5rem;font-size:0.75rem" onclick="cancelJob(${j.id})">Abbruch</button>`;
+    }
     return `<tr>
       <td>#${j.id}</td>
       <td>${escapeHtml(dt)}</td>
       <td>${escapeHtml(j.printer_name || j.printer_id)}</td>
-      <td>${escapeHtml(j.name)}${j.error ? `<div class="meta" style="color:#fca5a5">${escapeHtml(j.error)}</div>` : ''}</td>
-      <td>${escapeHtml(j.input_format)}</td>
+      <td>${escapeHtml(j.name)}${j.attempts > 1 ? ` <span class="meta">(${j.attempts}x)</span>` : ''}${j.error ? `<div class="meta" style="color:#fca5a5">${escapeHtml(j.error)}</div>` : ''}</td>
+      <td>${escapeHtml(j.input_format || '-')}</td>
       <td>${escapeHtml(opts)}</td>
       <td>${escapeHtml(j.backend_used || '-')}${j.used_fallback ? ' (Fallback)' : ''}</td>
       <td>${j.duration_ms || 0} ms</td>
       <td><span class="badge ${cls}">${escapeHtml(j.status)}</span></td>
+      <td>${actions}</td>
     </tr>`;
   }).join('');
+}
+
+async function retryJob(id) {
+  try {
+    await api(`/api/jobs/${id}/retry`, { method: 'POST' });
+    toast(`Job #${id} erneut in die Warteschlange eingereiht.`);
+    await Promise.all([loadJobs(), loadStatus()]);
+  } catch (e) {
+    toast('Retry fehlgeschlagen: ' + e.message, true);
+  }
+}
+
+async function cancelJob(id) {
+  try {
+    await api(`/api/jobs/${id}/cancel`, { method: 'POST' });
+    toast(`Job #${id} abgebrochen.`);
+    await Promise.all([loadJobs(), loadStatus()]);
+  } catch (e) {
+    toast('Abbruch fehlgeschlagen: ' + e.message, true);
+  }
 }
 
 async function loadConfig() {
@@ -136,6 +164,10 @@ async function loadConfig() {
   const f = $('#settings-form');
   f.advertise_airprint.checked = !!cfg.advertise_airprint;
   f.advertise_host.value = cfg.advertise_host || '';
+  f.advertise_suffix.value = cfg.advertise_suffix || ' (AirPrint)';
+  f.worker_concurrency.value = cfg.worker_concurrency || 2;
+  f.max_job_retries.value = cfg.max_job_retries ?? 2;
+  f.max_upload_mb.value = cfg.max_upload_mb || 128;
   f.default_backend_mode.value = cfg.default_backend_mode || 'ipp';
   f.default_fallback_raw.checked = !!cfg.default_fallback_raw;
   f.discovery_enabled.checked = !!(cfg.discovery && cfg.discovery.enabled);
@@ -220,6 +252,7 @@ $('#testprint-form').addEventListener('submit', async (ev) => {
           sides: f.sides.value,
           copies: Number(f.copies.value),
           number_up: Number(f.number_up.value),
+          print_quality: Number(f.print_quality.value),
         },
       }),
     });
@@ -247,6 +280,10 @@ $('#settings-form').addEventListener('submit', async (ev) => {
       body: JSON.stringify({
         advertise_airprint: f.advertise_airprint.checked,
         advertise_host: f.advertise_host.value,
+        advertise_suffix: f.advertise_suffix.value,
+        worker_concurrency: Number(f.worker_concurrency.value),
+        max_job_retries: Number(f.max_job_retries.value),
+        max_upload_mb: Number(f.max_upload_mb.value),
         default_backend_mode: f.default_backend_mode.value,
         default_fallback_raw: f.default_fallback_raw.checked,
         max_job_history: Number(f.max_job_history.value),

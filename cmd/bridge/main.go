@@ -15,9 +15,9 @@ import (
 	"github.com/MaxW1337/lexmark-airprint-bridge/internal/config"
 	"github.com/MaxW1337/lexmark-airprint-bridge/internal/discovery"
 	"github.com/MaxW1337/lexmark-airprint-bridge/internal/ipp"
-	"github.com/MaxW1337/lexmark-airprint-bridge/internal/jobs"
 	"github.com/MaxW1337/lexmark-airprint-bridge/internal/mdns"
 	"github.com/MaxW1337/lexmark-airprint-bridge/internal/metrics"
+	"github.com/MaxW1337/lexmark-airprint-bridge/internal/queue"
 	"github.com/MaxW1337/lexmark-airprint-bridge/internal/store"
 	"github.com/MaxW1337/lexmark-airprint-bridge/internal/web"
 )
@@ -27,15 +27,6 @@ var (
 	commit  = "none"
 	date    = "unknown"
 )
-
-type backendAdapter struct {
-	client *backend.Client
-}
-
-func (a backendAdapter) Send(ctx context.Context, p config.PrinterConfig, jobName, user string, opts jobs.Options, pdfData []byte) (string, bool, int64, int, string, error) {
-	res, err := a.client.Send(ctx, p, jobName, user, opts, pdfData)
-	return res.BackendUsed, res.UsedFallback, res.BytesSent, res.RemoteJobID, res.RemoteMessage, err
-}
 
 func main() {
 	baseCfg := config.Default()
@@ -57,10 +48,15 @@ func main() {
 	reg.PrintersGauge.Store(int64(len(cfg.Printers)))
 
 	beClient := backend.NewClient()
+	jobQueue, err := queue.New(log, st, reg, beClient)
+	if err != nil {
+		log.Error("failed to initialize persistent print queue", "err", err)
+		os.Exit(1)
+	}
 	scanner := discovery.NewScanner(log, st, reg)
 	advertiser := mdns.NewAdvertiser(log, st.GetConfig)
-	ippSrv := ipp.NewServer(log, st, reg, backendAdapter{client: beClient})
-	webSrv := web.NewServer(log, st, reg, scanner, advertiser, beClient, web.BuildInfo{
+	ippSrv := ipp.NewServer(log, st, reg, jobQueue)
+	webSrv := web.NewServer(log, st, reg, scanner, advertiser, beClient, jobQueue, web.BuildInfo{
 		Version: version,
 		Commit:  commit,
 		Date:    date,
@@ -69,6 +65,7 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
+	jobQueue.Start(ctx)
 	go scanner.Run(ctx)
 	go advertiser.Run(ctx)
 
@@ -76,11 +73,15 @@ func main() {
 		Addr:              fmt.Sprintf(":%d", cfg.IPPPort),
 		Handler:           ippSrv,
 		ReadHeaderTimeout: 15 * time.Second,
+		WriteTimeout:      120 * time.Second,
+		IdleTimeout:       90 * time.Second,
 	}
 	webHTTP := &http.Server{
 		Addr:              fmt.Sprintf(":%d", cfg.HTTPPort),
 		Handler:           webSrv.Handler(),
 		ReadHeaderTimeout: 15 * time.Second,
+		WriteTimeout:      60 * time.Second,
+		IdleTimeout:       90 * time.Second,
 	}
 
 	errCh := make(chan error, 2)
@@ -113,6 +114,7 @@ func main() {
 	defer cancel()
 	_ = ippHTTP.Shutdown(shutdownCtx)
 	_ = webHTTP.Shutdown(shutdownCtx)
+	jobQueue.Wait()
 }
 
 func newLogger(level, format string) *slog.Logger {

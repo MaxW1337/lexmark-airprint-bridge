@@ -19,6 +19,7 @@ import (
 	"github.com/MaxW1337/lexmark-airprint-bridge/internal/mdns"
 	"github.com/MaxW1337/lexmark-airprint-bridge/internal/metrics"
 	"github.com/MaxW1337/lexmark-airprint-bridge/internal/pdf"
+	"github.com/MaxW1337/lexmark-airprint-bridge/internal/queue"
 	"github.com/MaxW1337/lexmark-airprint-bridge/internal/store"
 )
 
@@ -40,6 +41,7 @@ type Server struct {
 	scanner    *discovery.Scanner
 	advertiser *mdns.Advertiser
 	backend    *backend.Client
+	queue      *queue.Queue
 	build      BuildInfo
 	startedAt  time.Time
 }
@@ -52,6 +54,7 @@ func NewServer(
 	sc *discovery.Scanner,
 	adv *mdns.Advertiser,
 	be *backend.Client,
+	q *queue.Queue,
 	build BuildInfo,
 ) *Server {
 	return &Server{
@@ -61,6 +64,7 @@ func NewServer(
 		scanner:    sc,
 		advertiser: adv,
 		backend:    be,
+		queue:      q,
 		build:      build,
 		startedAt:  time.Now().UTC(),
 	}
@@ -91,6 +95,8 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("POST /api/testprint", s.handleTestPrint)
 	api.HandleFunc("GET /api/jobs", s.handleListJobs)
 	api.HandleFunc("DELETE /api/jobs", s.handleClearJobs)
+	api.HandleFunc("POST /api/jobs/{id}/retry", s.handleRetryJob)
+	api.HandleFunc("POST /api/jobs/{id}/cancel", s.handleCancelJob)
 	api.HandleFunc("GET /api/config", s.handleGetConfig)
 	api.HandleFunc("PUT /api/config", s.handleUpdateConfig)
 
@@ -186,6 +192,9 @@ func (s *Server) handleStatus(w http.ResponseWriter, _ *http.Request) {
 		"jobs_total":   len(allJobs),
 		"jobs_ok":      completed,
 		"jobs_failed":  failed,
+		"queue_depth":  s.queue.Depth(),
+		"spool_bytes":  s.queue.SpoolBytes(),
+		"workers":      cfg.WorkerConcurrency,
 		"last_scan":    s.scanner.LastScan(),
 		"scanning":     s.scanner.IsScanning(),
 	})
@@ -287,7 +296,6 @@ func (s *Server) handleTestPrint(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req.Options.Normalize()
-	start := time.Now()
 	pdfData := pdf.GenerateTestPage(p.Name, p.Host, req.Options)
 
 	s.metrics.JobsTotal.Add(1)
@@ -303,39 +311,50 @@ func (s *Server) handleTestPrint(w http.ResponseWriter, r *http.Request) {
 		OutputBytes:  int64(len(pdfData)),
 		Pages:        1,
 		Options:      req.Options,
-		Status:       jobs.StatusProcessing,
+		Status:       jobs.StatusPending,
 		IsTestPrint:  true,
+		MaxRetries:   s.store.GetConfig().MaxJobRetries,
 	})
 
-	res, err := s.backend.Send(r.Context(), p, jobRec.Name, "web-ui", req.Options, pdfData)
-	durMs := time.Since(start).Milliseconds()
-	if err != nil {
+	if err := s.queue.Enqueue(jobRec.ID, pdfData); err != nil {
 		s.metrics.JobsFailed.Add(1)
 		updated, _ := s.store.UpdateJob(jobRec.ID, func(j *jobs.Job) {
 			j.Status = jobs.StatusFailed
 			j.Error = err.Error()
 			j.CompletedAt = time.Now().UTC()
-			j.DurationMs = durMs
 		})
-		writeJSON(w, http.StatusBadGateway, map[string]any{"error": err.Error(), "job": updated})
+		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error(), "job": updated})
 		return
 	}
+	updated, _ := s.store.GetJob(jobRec.ID)
+	writeJSON(w, http.StatusAccepted, updated)
+}
 
-	s.metrics.JobsCompleted.Add(1)
-	s.metrics.BytesSent.Add(res.BytesSent)
-	s.metrics.JobDurationMsSum.Add(durMs)
-	if res.UsedFallback {
-		s.metrics.JobsFallbackRAW.Add(1)
+func (s *Server) handleRetryJob(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.Atoi(r.PathValue("id"))
+	if err != nil || id <= 0 {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "ungültige Job-ID"})
+		return
 	}
-	updated, _ := s.store.UpdateJob(jobRec.ID, func(j *jobs.Job) {
-		j.Status = jobs.StatusCompleted
-		j.BackendUsed = res.BackendUsed
-		j.UsedFallback = res.UsedFallback
-		j.RemoteJobID = res.RemoteJobID
-		j.RemoteMessage = res.RemoteMessage
-		j.CompletedAt = time.Now().UTC()
-		j.DurationMs = durMs
-	})
+	updated, err := s.queue.Retry(id)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, updated)
+}
+
+func (s *Server) handleCancelJob(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.Atoi(r.PathValue("id"))
+	if err != nil || id <= 0 {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "ungültige Job-ID"})
+		return
+	}
+	updated, found := s.queue.Cancel(id)
+	if !found {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "Job nicht gefunden"})
+		return
+	}
 	writeJSON(w, http.StatusOK, updated)
 }
 
@@ -365,9 +384,13 @@ func (s *Server) handleGetConfig(w http.ResponseWriter, _ *http.Request) {
 func (s *Server) handleUpdateConfig(w http.ResponseWriter, r *http.Request) {
 	var patch struct {
 		AdvertiseHost      *string                 `json:"advertise_host"`
+		AdvertiseSuffix    *string                 `json:"advertise_suffix"`
 		AdvertiseAirPrint  *bool                   `json:"advertise_airprint"`
 		LogLevel           *string                 `json:"log_level"`
 		MaxJobHistory      *int                    `json:"max_job_history"`
+		WorkerConcurrency  *int                    `json:"worker_concurrency"`
+		MaxJobRetries      *int                    `json:"max_job_retries"`
+		MaxUploadMB        *int                    `json:"max_upload_mb"`
 		DefaultBackendMode *config.BackendMode     `json:"default_backend_mode"`
 		DefaultFallbackRAW *bool                   `json:"default_fallback_raw"`
 		Discovery          *config.DiscoveryConfig `json:"discovery"`
@@ -381,6 +404,9 @@ func (s *Server) handleUpdateConfig(w http.ResponseWriter, r *http.Request) {
 		if patch.AdvertiseHost != nil {
 			cfg.AdvertiseHost = strings.TrimSpace(*patch.AdvertiseHost)
 		}
+		if patch.AdvertiseSuffix != nil {
+			cfg.AdvertiseSuffix = *patch.AdvertiseSuffix
+		}
 		if patch.AdvertiseAirPrint != nil {
 			cfg.AdvertiseAirPrint = *patch.AdvertiseAirPrint
 		}
@@ -389,6 +415,15 @@ func (s *Server) handleUpdateConfig(w http.ResponseWriter, r *http.Request) {
 		}
 		if patch.MaxJobHistory != nil && *patch.MaxJobHistory > 0 {
 			cfg.MaxJobHistory = *patch.MaxJobHistory
+		}
+		if patch.WorkerConcurrency != nil && *patch.WorkerConcurrency > 0 && *patch.WorkerConcurrency <= 16 {
+			cfg.WorkerConcurrency = *patch.WorkerConcurrency
+		}
+		if patch.MaxJobRetries != nil && *patch.MaxJobRetries >= 0 && *patch.MaxJobRetries <= 10 {
+			cfg.MaxJobRetries = *patch.MaxJobRetries
+		}
+		if patch.MaxUploadMB != nil && *patch.MaxUploadMB > 0 && *patch.MaxUploadMB <= 1024 {
+			cfg.MaxUploadMB = *patch.MaxUploadMB
 		}
 		if patch.DefaultBackendMode != nil && (*patch.DefaultBackendMode == config.BackendIPP || *patch.DefaultBackendMode == config.BackendRAW) {
 			cfg.DefaultBackendMode = *patch.DefaultBackendMode

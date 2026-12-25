@@ -102,6 +102,7 @@ func (a *Advertiser) readLoop(ctx context.Context, conn *net.UDPConn) {
 }
 
 func (a *Advertiser) matchesAirPrintQuery(questions []Question) bool {
+	cfg := a.getConfig()
 	for _, q := range questions {
 		name := strings.ToLower(strings.TrimSuffix(q.Name, "."))
 		if name == "_ipp._tcp.local" ||
@@ -109,12 +110,11 @@ func (a *Advertiser) matchesAirPrintQuery(questions []Question) bool {
 			name == "_services._dns-sd._udp.local" {
 			return true
 		}
-		cfg := a.getConfig()
 		for _, p := range cfg.Printers {
 			if !p.Enabled {
 				continue
 			}
-			inst := strings.ToLower(strings.TrimSuffix(instanceName(p), "."))
+			inst := strings.ToLower(strings.TrimSuffix(instanceName(p, cfg.AdvertiseSuffix), "."))
 			if name == inst {
 				return true
 			}
@@ -147,7 +147,7 @@ func (a *Advertiser) AnnounceAll(ttl uint32) {
 		if !p.Enabled {
 			continue
 		}
-		pkt := BuildAnnouncement(p, cfg.IPPPort, cfg.HTTPPort, host, ip, ttl)
+		pkt := BuildAnnouncementWithSuffix(p, cfg.IPPPort, cfg.HTTPPort, host, ip, ttl, cfg.AdvertiseSuffix)
 		if _, err := conn.WriteToUDP(pkt, dest); err != nil {
 			a.log.Debug("send mdns announcement failed", "printer", p.ID, "err", err)
 		}
@@ -156,9 +156,14 @@ func (a *Advertiser) AnnounceAll(ttl uint32) {
 
 // BuildAnnouncement constructs an RFC 6762 AirPrint DNS-SD response packet for a single printer.
 func BuildAnnouncement(p config.PrinterConfig, ippPort, httpPort int, host string, ip net.IP, ttl uint32) []byte {
-	inst := instanceName(p)
+	return BuildAnnouncementWithSuffix(p, ippPort, httpPort, host, ip, ttl, " (AirPrint)")
+}
+
+// BuildAnnouncementWithSuffix constructs an RFC 6762 AirPrint DNS-SD response packet with a configurable display suffix.
+func BuildAnnouncementWithSuffix(p config.PrinterConfig, ippPort, httpPort int, host string, ip net.IP, ttl uint32, suffix string) []byte {
+	inst := instanceName(p, suffix)
 	fqdn := strings.TrimSuffix(host, ".") + ".local."
-	txt := BuildAirPrintTXT(p, host, httpPort)
+	txt := BuildAirPrintTXTWithSuffix(p, host, httpPort, suffix)
 
 	answers := []Record{
 		{Name: ippService, Type: TypePTR, Class: ClassIN, TTL: ttl, Target: inst},
@@ -194,6 +199,11 @@ func BuildAnnouncement(p config.PrinterConfig, ippPort, httpPort int, host strin
 
 // BuildAirPrintTXT builds the TXT records required by iOS/iPadOS/macOS AirPrint clients.
 func BuildAirPrintTXT(p config.PrinterConfig, host string, httpPort int) []string {
+	return BuildAirPrintTXTWithSuffix(p, host, httpPort, " (AirPrint)")
+}
+
+// BuildAirPrintTXTWithSuffix builds the TXT records required by AirPrint clients using a distinct display name suffix.
+func BuildAirPrintTXTWithSuffix(p config.PrinterConfig, host string, httpPort int, suffix string) []string {
 	color := "F"
 	if p.SupportsColor {
 		color = "T"
@@ -202,17 +212,11 @@ func BuildAirPrintTXT(p config.PrinterConfig, host string, httpPort int) []strin
 	if p.SupportsDuplex {
 		duplex = "T"
 	}
-	urf := "W8,SRGB24,CP1,RS300-600,PQ4"
+	urf := "W8,SRGB24,CP1,RS300-600,PQ3-4-5"
 	if p.SupportsDuplex {
 		urf += ",DM1"
 	}
-	display := p.Name
-	if display == "" {
-		display = p.Model
-	}
-	if display == "" {
-		display = "Lexmark AirPrint Bridge"
-	}
+	display := displayWithSuffix(p, suffix)
 	product := p.Model
 	if product == "" {
 		product = "Lexmark CX517de"
@@ -240,11 +244,25 @@ func BuildAirPrintTXT(p config.PrinterConfig, host string, httpPort int) []strin
 	}
 }
 
-func instanceName(p config.PrinterConfig) string {
-	name := p.Name
-	if name == "" {
-		name = p.ID
+func displayWithSuffix(p config.PrinterConfig, suffix string) string {
+	display := p.Name
+	if display == "" {
+		display = p.Model
 	}
+	if display == "" {
+		display = p.ID
+	}
+	if display == "" {
+		display = "Lexmark"
+	}
+	if suffix != "" && !strings.Contains(strings.ToLower(display), strings.ToLower(strings.TrimSpace(suffix))) {
+		display += suffix
+	}
+	return display
+}
+
+func instanceName(p config.PrinterConfig, suffix string) string {
+	name := displayWithSuffix(p, suffix)
 	name = strings.ReplaceAll(name, ".", " ")
 	return name + "._ipp._tcp.local."
 }

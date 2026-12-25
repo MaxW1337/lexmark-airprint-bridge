@@ -13,15 +13,18 @@ func TestBuildPJLHeader(t *testing.T) {
 		Trays: config.DefaultTrays(),
 	}
 	hdr := string(BuildPJLHeader(p, "Test", jobs.Options{
-		Copies:      3,
-		Sides:       "two-sided-short-edge",
-		ColorMode:   "monochrome",
-		MediaSource: "tray-2",
+		Copies:       3,
+		Sides:        "two-sided-short-edge",
+		ColorMode:    "monochrome",
+		MediaSource:  "tray-2",
+		PrintQuality: 5,
 	}))
 	for _, want := range []string{
 		"@PJL SET COPIES = 3",
 		"@PJL SET DUPLEX = ON",
 		"@PJL SET BINDING = SHORTEDGE",
+		"@PJL SET RESOLUTION = 1200",
+		"@PJL SET ECONOMODE = OFF",
 		"@PJL SET RENDERMODE = GRAYSCALE",
 		"@PJL SET MEDIASOURCE = TRAY2",
 		"@PJL ENTER LANGUAGE = PDF",

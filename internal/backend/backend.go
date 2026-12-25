@@ -31,11 +31,21 @@ type Client struct {
 	httpClient *http.Client
 }
 
-// NewClient constructs a backend delivery client.
+// NewClient constructs a backend delivery client with HTTP keep-alive pooling for large photos.
 func NewClient() *Client {
+	tr := &http.Transport{
+		MaxIdleConns:        20,
+		MaxIdleConnsPerHost: 10,
+		IdleConnTimeout:     90 * time.Second,
+		DialContext: (&net.Dialer{
+			Timeout:   15 * time.Second,
+			KeepAlive: 30 * time.Second,
+		}).DialContext,
+	}
 	return &Client{
 		httpClient: &http.Client{
-			Timeout: 60 * time.Second,
+			Transport: tr,
+			Timeout:   120 * time.Second,
 		},
 	}
 }
@@ -98,12 +108,20 @@ func (c *Client) sendIPP(ctx context.Context, p config.PrinterConfig, jobName, u
 		ipp.AttrMime("document-format", "application/pdf"),
 	}
 
+	resDPI := resolutionForQuality(opts.PrintQuality)
 	jobAttrs := []ipp.Attribute{
 		ipp.AttrInt("copies", int32(opts.Copies)),
 		ipp.AttrKeyword("sides", opts.Sides),
 		ipp.AttrKeyword("print-color-mode", opts.ColorMode),
 		ipp.AttrKeyword("media", opts.Media),
 		ipp.AttrEnum("print-quality", int32(opts.PrintQuality)),
+		ipp.AttrResolution("printer-resolution", resDPI, resDPI, 3),
+	}
+	// Lexmark CX517de firmware may honor output-mode when print-color-mode is ignored.
+	if opts.ColorMode == "monochrome" {
+		jobAttrs = append(jobAttrs, ipp.AttrKeyword("output-mode", "monochrome"))
+	} else if opts.ColorMode == "color" {
+		jobAttrs = append(jobAttrs, ipp.AttrKeyword("output-mode", "color"))
 	}
 	if src := resolveIPPSource(p, opts.MediaSource); src != "" && src != "auto" {
 		jobAttrs = append(jobAttrs, ipp.AttrKeyword("media-source", src))
@@ -208,6 +226,11 @@ func BuildPJLHeader(p config.PrinterConfig, jobName string, opts jobs.Options) [
 	default:
 		b.WriteString("@PJL SET DUPLEX = OFF\r\n")
 	}
+	resDPI := resolutionForQuality(opts.PrintQuality)
+	fmt.Fprintf(&b, "@PJL SET RESOLUTION = %d\r\n", resDPI)
+	if opts.PrintQuality >= 5 {
+		b.WriteString("@PJL SET ECONOMODE = OFF\r\n")
+	}
 	if opts.ColorMode == "monochrome" {
 		b.WriteString("@PJL SET RENDERMODE = GRAYSCALE\r\n")
 	} else {
@@ -218,6 +241,17 @@ func BuildPJLHeader(p config.PrinterConfig, jobName string, opts jobs.Options) [
 	}
 	b.WriteString("@PJL ENTER LANGUAGE = PDF\r\n")
 	return []byte(b.String())
+}
+
+func resolutionForQuality(q int) int32 {
+	switch q {
+	case 3:
+		return 300
+	case 5:
+		return 1200
+	default:
+		return 600
+	}
 }
 
 func resolveIPPSource(p config.PrinterConfig, source string) string {

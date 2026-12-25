@@ -7,6 +7,7 @@ type Status string
 
 const (
 	StatusPending    Status = "pending"
+	StatusQueued     Status = "queued"
 	StatusProcessing Status = "processing"
 	StatusCompleted  Status = "completed"
 	StatusFailed     Status = "failed"
@@ -82,4 +83,7 @@ type Job struct {
 	IsTestPrint   bool      `json:"is_test_print,omitempty"`
 	RemoteJobID   int       `json:"remote_job_id,omitempty"`
 	RemoteMessage string    `json:"remote_message,omitempty"`
+	Attempts      int       `json:"attempts,omitempty"`
+	MaxRetries    int       `json:"max_retries,omitempty"`
+	SpoolFile     string    `json:"spool_file,omitempty"`
 }
