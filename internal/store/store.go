@@ -214,7 +214,7 @@ func (s *Store) UpsertPrinter(p config.PrinterConfig) (config.PrinterConfig, err
 	}
 	idx := -1
 	for i, existing := range s.cfg.Printers {
-		if existing.ID == p.ID || (p.Host != "" && existing.Host == p.Host && existing.IPPPort == p.IPPPort) {
+		if existing.ID == p.ID || (p.Host != "" && existing.Host == p.Host) {
 			idx = i
 			break
 		}

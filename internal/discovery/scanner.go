@@ -295,6 +295,7 @@ func browseMDNS(ctx context.Context, wait time.Duration) ([]DiscoveredPrinter, e
 	}
 
 	var out []DiscoveredPrinter
+	byHost := map[string]DiscoveredPrinter{}
 	now := time.Now().UTC()
 	for _, e := range services {
 		ip := hosts[e.target]
@@ -302,11 +303,13 @@ func browseMDNS(ctx context.Context, wait time.Duration) ([]DiscoveredPrinter, e
 			continue
 		}
 		// Skip our own bridge announcements.
-		if strings.Contains(strings.ToLower(e.name), "airprint bridge") {
+		lowerName := strings.ToLower(e.name)
+		if strings.Contains(lowerName, "airprint bridge") || strings.Contains(lowerName, "(airprint)") {
 			continue
 		}
+		isIPP := e.port != 515
 		port := e.port
-		if port <= 0 {
+		if port <= 0 || port == 515 {
 			port = 631
 		}
 		rp := "/ipp/print"
@@ -327,7 +330,11 @@ func browseMDNS(ctx context.Context, wait time.Duration) ([]DiscoveredPrinter, e
 				duplex = false
 			}
 		}
-		out = append(out, DiscoveredPrinter{
+		// Prefer _ipp._tcp entries (port 631) over _printer._tcp (LPD port 515).
+		if existing, exists := byHost[ip]; exists && existing.IPPPort == 631 && !isIPP {
+			continue
+		}
+		byHost[ip] = DiscoveredPrinter{
 			Host:     ip,
 			Name:     e.name,
 			Model:    model,
@@ -337,7 +344,10 @@ func browseMDNS(ctx context.Context, wait time.Duration) ([]DiscoveredPrinter, e
 			LastSeen: now,
 			Color:    color,
 			Duplex:   duplex,
-		})
+		}
+	}
+	for _, dp := range byHost {
+		out = append(out, dp)
 	}
 	return out, nil
 }

@@ -118,10 +118,9 @@ func (c *Client) sendIPP(ctx context.Context, p config.PrinterConfig, jobName, u
 		ipp.AttrResolution("printer-resolution", resDPI, resDPI, 3),
 	}
 	// Lexmark CX517de firmware may honor output-mode when print-color-mode is ignored.
-	if opts.ColorMode == "monochrome" {
-		jobAttrs = append(jobAttrs, ipp.AttrKeyword("output-mode", "monochrome"))
-	} else if opts.ColorMode == "color" {
-		jobAttrs = append(jobAttrs, ipp.AttrKeyword("output-mode", "color"))
+	switch opts.ColorMode {
+	case "monochrome", "color":
+		jobAttrs = append(jobAttrs, ipp.AttrKeyword("output-mode", opts.ColorMode))
 	}
 	if src := resolveIPPSource(p, opts.MediaSource); src != "" && src != "auto" {
 		jobAttrs = append(jobAttrs, ipp.AttrKeyword("media-source", src))
